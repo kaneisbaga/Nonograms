@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
-    <title>Nonograms Master Pro - Print & AI Edition</title>
+    <title>Nonograms Master Pro - Bug Fixed Edition</title>
     <style>
         :root {
             --bg: #f8f9fa;
@@ -19,11 +19,8 @@
             --ai-msg-bg: #fff3bf;
         }
 
-        /* 基礎佈局 */
         body { font-family: 'Segoe UI', system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; background: var(--bg); user-select: none; margin: 0; padding: 20px; }
-        
-        /* 數位版介面 */
-        .lives { color: #d63031; font-size: 1.5rem; font-weight: bold; margin-bottom: 10px; }
+        .lives { color: #d63031; font-size: 1.5rem; font-weight: bold; margin-bottom: 10px; min-height: 2rem; }
         .controls { margin-bottom: 15px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
         button { padding: 8px 16px; cursor: pointer; border: 2px solid var(--grid-bold); border-radius: 6px; background: white; font-weight: bold; transition: 0.2s; }
         button:hover { background: #eee; }
@@ -37,7 +34,6 @@
             min-height: 40px; text-align: center;
         }
 
-        /* 遊戲結構 - 嚴格對齊 */
         .game-outer { border: 4px solid var(--grid-bold); display: inline-block; background: var(--grid-bold); margin: 10px; }
         .game-layout { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; background: white;}
         .corner { background: #dee2e6; border-right: 4px solid var(--grid-bold); border-bottom: 4px solid var(--grid-bold); position: relative; }
@@ -59,9 +55,7 @@
         .area-done { background-color: var(--hint-done-bg) !important; }
 
         .canvas { display: grid; background: white; }
-        .cell { width: var(--cell-size); height: var(--cell-size); border-right: 1px solid var(--grid-thin); border-bottom: 1px solid var(--grid-thin); box-sizing: border-box; position: relative; }
-        
-        /* 5x5 分隔線強化 */
+        .cell { width: var(--cell-size); height: var(--cell-size); border-right: 1px solid var(--grid-thin); border-bottom: 1px solid var(--grid-thin); box-sizing: border-box; position: relative; cursor: pointer; }
         .b-right { border-right: 4px solid var(--grid-bold) !important; }
         .b-bottom { border-bottom: 4px solid var(--grid-bold) !important; }
 
@@ -71,11 +65,11 @@
         }
         .cell.marked::before { transform: rotate(45deg); }
         .cell.marked::after { transform: rotate(-45deg); }
+        .cell.reveal-err { background-color: #adb5bd; opacity: 0.6; }
         .cell.ai-highlight { outline: 3px solid #fab005; outline-offset: -3px; z-index: 5; }
 
         #print-header { display: none; font-size: 1.2rem; font-weight: bold; margin-bottom: 20px; }
 
-        /* 列印模式修正 */
         @media print {
             .lives, .controls, .ai-status-box, #status { display: none !important; }
             body { background: white; padding: 0; }
@@ -83,10 +77,7 @@
             .game-outer { box-shadow: none; page-break-inside: avoid; border-width: 2px; }
             .cell { border-color: #000; }
             .hint-col, .hint-row { background: white !important; }
-            #print-area { 
-                display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; 
-                width: 100%; max-width: 210mm; /* A4 Width */
-            }
+            #print-area { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; width: 100%; }
         }
     </style>
 </head>
@@ -113,9 +104,9 @@
         <div id="main-game" class="game-outer">
             <div class="game-layout">
                 <div class="corner"></div>
-                <div id="col-hints" class="col-hints-area"></div>
-                <div id="row-hints" class="row-hints-area"></div>
-                <div id="canvas" class="canvas"></div>
+                <div class="col-hints-area"></div>
+                <div class="row-hints-area"></div>
+                <div class="canvas"></div>
             </div>
         </div>
     </div>
@@ -128,26 +119,18 @@ const TUTORIAL_SOL_5 = [[1,1,1,1,1],[1,0,0,0,1],[1,0,1,0,1],[1,0,0,0,1],[1,1,1,1
 
 function initGame(s, isTut = false) {
     state.size = s; state.lives = 3; state.over = false; state.tutorial = isTut;
-    state.sol = isTut ? TUTORIAL_SOL_5 : generatePuzzle(s);
+    state.sol = isTut ? TUTORIAL_SOL_5 : Array.from({length:s}, () => Array.from({length:s}, () => Math.random() > 0.4 ? 1 : 0));
     
-    updateLayoutSettings(s);
-    renderPuzzle(document.getElementById('main-game'), state.sol, s);
+    const cz = s >= 20 ? 22 : (s >= 15 ? 26 : 32);
+    document.documentElement.style.setProperty('--cell-size', cz + 'px');
     
     document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
     if(!isTut) document.getElementById('btn'+s).classList.add('active');
     
     document.getElementById('ai-msg').style.display = isTut ? 'block' : 'none';
     updateLife();
+    renderPuzzle(document.getElementById('main-game'), state.sol, s, true);
     document.getElementById('status').innerText = "";
-}
-
-function generatePuzzle(s) {
-    return Array.from({length:s}, () => Array.from({length:s}, () => Math.random() > 0.4 ? 1 : 0));
-}
-
-function updateLayoutSettings(s) {
-    const cz = s >= 20 ? 22 : (s >= 15 ? 26 : 32);
-    document.documentElement.style.setProperty('--cell-size', cz + 'px');
 }
 
 function getHints(arr) {
@@ -156,52 +139,53 @@ function getHints(arr) {
 }
 
 function renderPuzzle(container, sol, s, interactive = true) {
-    const canv = container.querySelector('#canvas') || container.querySelector('.canvas');
-    const ch = container.querySelector('#col-hints') || container.querySelector('.col-hints-area');
-    const rh = container.querySelector('#row-hints') || container.querySelector('.row-hints-area');
-    
+    const canv = container.querySelector('.canvas');
+    const ch = container.querySelector('.col-hints-area');
+    const rh = container.querySelector('.row-hints-area');
     canv.innerHTML = ''; ch.innerHTML = ''; rh.innerHTML = '';
     canv.style.gridTemplateColumns = `repeat(${s}, var(--cell-size))`;
 
-    // 欄提示
     for(let j=0; j<s; j++) {
         let col = []; for(let i=0; i<s; i++) col.push(sol[i][j]);
-        let d = document.createElement('div'); d.className = 'hint-col'; d.id = `ch-${j}`;
+        let d = document.createElement('div'); 
+        d.className = 'hint-col';
+        d.dataset.idx = j; // 改用 dataset 避免重複 ID
         if((j+1)%5===0 && j!==s-1) d.classList.add('b-right');
         getHints(col).forEach(n => d.innerHTML += `<span class="num-span">${n}</span>`);
         ch.appendChild(d);
     }
 
-    // 列提示與格子
     for(let i=0; i<s; i++) {
-        let d = document.createElement('div'); d.className = 'hint-row'; d.id = `rh-${i}`;
+        let d = document.createElement('div'); 
+        d.className = 'hint-row';
+        d.dataset.idx = i;
         if((i+1)%5===0 && i!==s-1) d.classList.add('b-bottom');
         getHints(sol[i]).forEach(n => d.innerHTML += `<span class="num-span">${n}</span>`);
         rh.appendChild(d);
 
         for(let j=0; j<s; j++) {
-            let c = document.createElement('div'); c.className = 'cell';
+            let c = document.createElement('div'); 
+            c.className = 'cell';
             if(s>=10 && (Math.floor(i/5)+Math.floor(j/5))%2===1) c.style.backgroundColor = 'var(--area-alt)';
             if((j+1)%5===0 && j!==s-1) c.classList.add('b-right');
             if((i+1)%5===0 && i!==s-1) c.classList.add('b-bottom');
             
             if(interactive) {
                 c.dataset.r = i; c.dataset.c = j;
-                c.onmousedown = (e) => !state.tutorial && start(e, i, j, c);
-                c.onmouseenter = () => !state.tutorial && move(i, j, c);
+                c.onmousedown = (e) => start(e, i, j, c);
+                c.onmouseenter = () => move(i, j, c);
             }
             canv.appendChild(c);
         }
     }
 }
 
-// 互動邏輯
 function start(e, r, c, el) {
-    if(state.over) return;
+    if(state.over || (state.tutorial && state.drag === false)) return;
     state.drag = true; state.mode = e.button === 0 ? 'f' : 'm';
     handle(r, c, el);
 }
-function move(r, c, el) { if(state.drag) handle(r, c, el); }
+function move(r, c, el) { if(state.drag && !state.over) handle(r, c, el); }
 window.onmouseup = () => state.drag = false;
 
 function handle(r, c, el) {
@@ -217,118 +201,98 @@ function handle(r, c, el) {
 }
 
 function err(el, type) {
-    state.lives--; updateLife(); el.dataset.done = 1;
+    state.lives--; 
+    updateLife(); 
+    el.dataset.done = 1;
     type === 'm' ? el.classList.add('marked') : el.classList.add('reveal-err');
-    if(state.lives <= 0) { state.over = true; document.getElementById('status').innerText = "❌ GAME OVER"; reveal(); }
 }
 
 function checkRowCol(r, c) {
+    const main = document.getElementById('main-game');
     const proc = (idx, isR) => {
         const lineSol = isR ? state.sol[idx] : state.sol.map(row => row[idx]);
-        const cells = Array.from(document.querySelectorAll('#main-game .cell')).filter(el => (isR ? el.dataset.r : el.dataset.c) == idx);
-        const spans = document.getElementById(isR ? `rh-${idx}` : `ch-${idx}`).querySelectorAll('.num-span');
+        // 修正：嚴格只選擇 main-game 內的格子
+        const cells = Array.from(main.querySelectorAll('.cell')).filter(el => (isR ? el.dataset.r : el.dataset.c) == idx);
+        const hintArea = isR ? main.querySelector(`.hint-row[data-idx="${idx}"]`) : main.querySelector(`.hint-col[data-idx="${idx}"]`);
 
         if(lineSol.every((v, i) => v === 1 ? cells[i].classList.contains('filled') : true)) {
-            document.getElementById(isR ? `rh-${idx}` : `ch-${idx}`).classList.add('area-done');
+            if(hintArea) hintArea.classList.add('area-done');
             cells.forEach((el, i) => { if(lineSol[i] === 0 && !el.dataset.done) { el.classList.add('marked'); el.dataset.done = 1; }});
         }
     };
     proc(r, true); proc(c, false);
 }
 
-function updateLife() {
-    // 只顯示剩餘的紅心，不再使用 .repeat(3-state.lives) 來顯示黑心
-    document.getElementById('life-box').innerText = "❤".repeat(Math.max(0, state.lives));
-    
+function updateLife() { 
+    document.getElementById('life-box').innerText = "❤".repeat(Math.max(0, state.lives)); 
     if(state.lives <= 0 && !state.over) {
         state.over = true;
         document.getElementById('status').innerText = "❌ GAME OVER";
         reveal();
     }
 }
+
 function checkWin() {
-    if(document.querySelectorAll('#main-game .cell.filled').length === state.sol.flat().filter(x => x===1).length) {
-        state.over = true; document.getElementById('status').innerText = "🎉 CLEAR!";
+    const main = document.getElementById('main-game');
+    const filledCount = main.querySelectorAll('.cell.filled').length;
+    const totalCount = state.sol.flat().filter(x => x===1).length;
+    if(filledCount === totalCount && !state.over) {
+        state.over = true;
+        document.getElementById('status').innerText = "🎉 CLEAR!";
     }
 }
+
 function reveal() {
-    document.querySelectorAll('#main-game .cell').forEach(el => {
-        if(!el.dataset.done) { state.sol[el.dataset.r][el.dataset.c] === 1 ? el.classList.add('filled') : el.classList.add('marked'); }
+    const main = document.getElementById('main-game');
+    main.querySelectorAll('.cell').forEach(el => {
+        const r = el.dataset.r; const c = el.dataset.c;
+        if(!el.dataset.done) { state.sol[r][c] === 1 ? el.classList.add('filled') : el.classList.add('marked'); }
     });
 }
 
-// --- 列印功能 ---
-// --- 列印功能 (新增自動重新整理) ---
 function preparePrint() {
     const printArea = document.getElementById('print-area');
     const s = state.size;
-
-    // 1. 設定日期
     const now = new Date();
-    const dateStr = now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate();
-    document.getElementById('print-date').innerText = dateStr;
-
-    // 2. 清空區域並產生多個題目
+    document.getElementById('print-date').innerText = now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate();
     printArea.innerHTML = "";
     
-    // 智慧題數計算：5x5(12題), 10x10(4題), 15x15(2題), 20x20(1題)
     let count = s === 5 ? 12 : (s === 10 ? 4 : (s === 15 ? 2 : 1));
-    
     for(let i = 0; i < count; i++) {
         const puzzleWrap = document.createElement('div');
         puzzleWrap.className = 'game-outer';
-        puzzleWrap.innerHTML = `
-            <div class="game-layout">
-                <div class="corner"></div>
-                <div class="col-hints-area"></div>
-                <div class="row-hints-area"></div>
-                <div class="canvas"></div>
-            </div>`;
+        puzzleWrap.innerHTML = `<div class="game-layout"><div class="corner"></div><div class="col-hints-area"></div><div class="row-hints-area"></div><div class="canvas"></div></div>`;
         printArea.appendChild(puzzleWrap);
         renderPuzzle(puzzleWrap, generatePuzzle(s), s, false);
     }
-
-    // 3. 執行列印
-    // 使用 setTimeout 確保 DOM 渲染完成後才呼叫列印預覽
-    setTimeout(() => {
-        window.print();
-        
-        // 4. 重點：列印預覽關閉後自動重新整理
-        // 使用 location.reload() 確保玩家回到乾淨的數位版介面
-        location.reload(); 
-    }, 500);
+    setTimeout(() => { window.print(); location.reload(); }, 500);
 }
 
-// --- AI 教學邏輯 (保留原樣) ---
 async function startTutorial() {
     initGame(5, true);
     const msg = document.getElementById('ai-msg');
     const sleep = (ms) => new Promise(r => setTimeout(r, ms));
     const aiAction = async (r, c, mode, text) => {
         msg.innerText = text;
-        const el = document.querySelector(`.cell[data-r="${r}"][data-c="${c}"]`);
+        const el = document.querySelector(`#main-game .cell[data-r="${r}"][data-c="${c}"]`);
         el.classList.add('ai-highlight');
         await sleep(600);
         if(mode === 'f') { el.classList.add('filled'); } else { el.classList.add('marked'); }
-        el.dataset.done = 1;
-        checkRowCol(r, c);
+        el.dataset.done = 1; checkRowCol(r, c);
         el.classList.remove('ai-highlight');
         await sleep(400);
     };
     await sleep(1000);
-    for(let j=0; j<5; j++) await aiAction(0, j, 'f', "步驟 1：第 1 列數字是 5，代表整行全滿，直接塗黑。");
-    for(let j=0; j<5; j++) await aiAction(4, j, 'f', "步驟 2：最後一列也是 5，同樣整行塗黑。");
+    for(let j=0; j<5; j++) await aiAction(0, j, 'f', "步驟 1：第 1 列全滿，塗黑。");
+    for(let j=0; j<5; j++) await aiAction(4, j, 'f', "步驟 2：最後一列全滿，塗黑。");
     for(let i=1; i<4; i++) {
-        await aiAction(i, 0, 'f', "步驟 3：觀察第 1 欄數字是 5，將剩下的格子補齊。");
-        await aiAction(i, 4, 'f', "觀察最後一欄數字也是 5，補齊。");
+        await aiAction(i, 0, 'f', "步驟 3：觀察第 1 欄也是 5，補齊。");
+        await aiAction(i, 4, 'f', "觀察最後一欄也是 5，補齊。");
     }
-    msg.innerText = "步驟 4：現在看第 2 列數字是 '1 1'。頭尾已經有黑格了，中間必為空格。";
-    for(let j=1; j<4; j++) await aiAction(1, j, 'm', "將第 2 列中間補上 X。");
-    for(let j=1; j<4; j++) await aiAction(3, j, 'm', "同理，第 4 列中間也補上 X。");
-    await aiAction(2, 1, 'm', "最後看第 3 列數字是 '1 1 1'。");
-    await aiAction(2, 2, 'f', "中間這格必須填黑才能滿足 1-1-1 的結構。");
-    await aiAction(2, 3, 'm', "完成！");
-    msg.innerText = "教學完成！現在你已經掌握基礎邏輯了，試試看 10x10 吧！";
+    msg.innerText = "步驟 4：排除中間不合理的格子...";
+    for(let j=1; j<4; j++) await aiAction(1, j, 'm', "第 2 列中間補上 X。");
+    for(let j=1; j<4; j++) await aiAction(3, j, 'm', "第 4 列中間補上 X。");
+    await aiAction(2, 2, 'f', "最後完成核心！教學結束。");
     await sleep(2000);
     initGame(10);
 }
